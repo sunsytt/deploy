@@ -1,0 +1,81 @@
+# Despliegue completo en un solo servidor (por ejemplo una instancia EC2 de AWS).
+# Estructura esperada en el servidor:   cms-api/  builder-api/  metrics-api/  deploy/   (carpetas hermanas)
+# Uso (dentro de deploy/):  cp .env.example .env  →  editar .env  →  docker compose up -d --build
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      API_DOMAIN: ${API_DOMAIN}
+      METRICS_DOMAIN: ${METRICS_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data   # aquí se guardan los certificados HTTPS
+    depends_on: [cms, metrics]
+
+  cms:
+    build: ../cms-api
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      builder: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql+psycopg2://cms:${POSTGRES_PASSWORD}@postgres:5432/cms
+      USE_MOCKS: "false"
+      BUILDER_URL: http://builder:8001
+      BUILDER_API_KEY: ${BUILDER_API_KEY}
+      METRICS_URL: http://metrics:8002/graphql
+      METRICS_API_KEY: ${METRICS_API_KEY}
+      METRICS_PUBLIC_URL: https://${METRICS_DOMAIN}
+      CORS_ORIGINS: ${FRONT_ORIGIN}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      AUTH_SECRET: ${AUTH_SECRET}
+      GITHUB_TOKEN: ${GITHUB_TOKEN}
+      SCHEDULER_ENABLED: "true"   # una sola réplica de este servicio: no la escales
+
+  builder:
+    build: ../builder-api
+    restart: unless-stopped
+    environment:
+      API_KEY: ${BUILDER_API_KEY}
+    volumes:
+      - builder_data:/data   # workspace de Astro y los .zip generados
+    # Sin "ports": el Builder es privado, solo el CMS lo alcanza por la red interna.
+
+  metrics:
+    build: ../metrics-api
+    restart: unless-stopped
+    depends_on: [mongo]
+    environment:
+      STORAGE: mongo
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_DB: metrics
+      API_KEY: ${METRICS_API_KEY}
+      IP_HASH_SALT: ${IP_HASH_SALT}
+      COLLECT_ORIGINS: ${COLLECT_ORIGINS}
+
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cms
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: cms
+    volumes: [pg_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cms -d cms"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes: [mongo_data:/data/db]
+
+volumes:
+  caddy_data:
+  builder_data:
+  pg_data:
+  mongo_data:

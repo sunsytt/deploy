@@ -1,0 +1,8 @@
+# Caddy obtiene y renueva los certificados HTTPS solo (Let's Encrypt).
+{$API_DOMAIN} {
+	reverse_proxy cms:8000
+}
+
+{$METRICS_DOMAIN} {
+	reverse_proxy metrics:8002
+}
